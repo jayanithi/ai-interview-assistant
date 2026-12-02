@@ -68,112 +68,102 @@ class OllamaGenerateView(APIView):
 # START INTERVIEW
 # ==========================================
 
+
 class StartInterviewView(APIView):
 
     permission_classes = []
 
+    ROLE_SKILLS = {
+        "python developer": [
+            "Python", "OOP", "Django",
+            "REST API", "SQL", "Exception Handling"
+        ],
+        "frontend developer": [
+            "HTML", "CSS", "JavaScript",
+            "React", "Redux", "Material UI"
+        ],
+        "backend developer": [
+            "Python", "Django", "REST API",
+            "MongoDB", "MySQL", "Authentication"
+        ],
+        "full stack developer": [
+            "React", "JavaScript", "Python",
+            "Django", "MongoDB", "REST API"
+        ],
+        "ai/ml engineer": [
+            "Python", "Machine Learning",
+            "Deep Learning", "TensorFlow",
+            "PyTorch", "NLP", "LLM"
+        ],
+        "data analyst": [
+            "SQL", "Python", "Excel",
+            "Power BI", "Statistics", "Data Cleaning"
+        ],
+        "genai developer": [
+            "Python", "LLM", "Prompt Engineering",
+            "RAG", "Embeddings", "LangChain", "Ollama"
+        ]
+    }
+
     def get(self, request):
 
         try:
+            role = request.GET.get("role", "").strip()
 
-            role = request.GET.get(
-                "role",
-                "fullstack"
-            )
+            if not role:
+                return Response({
+                    "success": False,
+                    "message": "Please select an interview role"
+                }, status=400)
 
-            role_lower = (
-                role.lower()
-            )
+            role_key = role.lower()
 
-            if role_lower in [
-                "frontend",
-                "frontend developer"
-            ]:
+            aliases = {
+                "python": "python developer",
+                "frontend": "frontend developer",
+                "backend": "backend developer",
+                "fullstack": "full stack developer",
+                "full stack": "full stack developer",
+                "aiml": "ai/ml engineer",
+                "ai ml engineer": "ai/ml engineer",
+                "data analyst": "data analyst",
+                "gen ai developer": "genai developer"
+            }
 
-                skills = [
+            role_key = aliases.get(role_key, role_key)
 
-                    "HTML",
-                    "CSS",
-                    "JavaScript",
-                    "React",
-                    "Redux",
-                    "Material UI"
-                ]
+            skills = self.ROLE_SKILLS.get(role_key)
 
-            elif role_lower in [
-                "backend",
-                "backend developer"
-            ]:
-
-                skills = [
-
-                    "Python",
-                    "Django",
-                    "REST API",
-                    "MongoDB",
-                    "MySQL",
-                    "Authentication"
-                ]
-
-            elif role_lower in [
-                "aiml",
-                "ai ml engineer",
-                "ai/ml engineer"
-            ]:
-
-                skills = [
-
-                    "Python",
-                    "Machine Learning",
-                    "Deep Learning",
-                    "TensorFlow",
-                    "PyTorch",
-                    "NLP",
-                    "LLM"
-                ]
-
-            else:
-
-                skills = [
-
-                    "React",
-                    "JavaScript",
-                    "Python",
-                    "Django",
-                    "MongoDB",
-                    "REST API"
-                ]
+            if not skills:
+                return Response({
+                    "success": False,
+                    "message": f"Unsupported interview role: {role}"
+                }, status=400)
 
             questions = generate_interview_questions(
-    role,
-    skills
-)
+                role_key,
+                skills
+            )
+
+            if len(questions) != 7:
+                return Response({
+                    "success": False,
+                    "message": "Could not generate 7 questions"
+                }, status=500)
 
             return Response({
-
                 "success": True,
-
-                "role": role,
-
+                "role": role_key,
                 "skills": skills,
-
+                "total_questions": 7,
                 "questions": questions,
-
-                "question":
-                questions[0]
-                if questions
-                else ""
-
+                "question": questions[0]
             })
 
         except Exception as e:
-
             return Response({
-
                 "success": False,
-
                 "message": str(e)
-
             }, status=500)
 
 
@@ -181,31 +171,24 @@ class StartInterviewView(APIView):
 # INTERVIEW QUESTIONS
 # ==========================================
 
+
 class InterviewQuestionsView(APIView):
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
 
-        questions = [
+        role = request.GET.get("role", "").strip()
 
-            "Tell me about yourself",
+        if not role:
+            return Response({
+                "success": False,
+                "message": "Role is required"
+            }, status=400)
 
-            "What are your strengths?",
-
-            "Why should we hire you?",
-
-            "Explain your final year project."
-        ]
-
-        return Response({
-
-            "success": True,
-
-            "questions": questions
-
-        })
-
+        # Reuse the same role-based question generation
+        view = StartInterviewView()
+        return view.get(request)
 
 # ==========================================
 # SUBMIT ANSWER
