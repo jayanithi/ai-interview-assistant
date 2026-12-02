@@ -1,8 +1,10 @@
+
 import React, {
   useEffect,
   useState,
   useRef
 } from "react";
+
 import {
   Box,
   Typography,
@@ -15,7 +17,7 @@ import {
   LinearProgress,
   Avatar,
   CircularProgress
-} from '@mui/material';
+} from "@mui/material";
 
 import {
   Mic as MicIcon,
@@ -24,287 +26,603 @@ import {
   Psychology,
   Timer,
   GraphicEq
-} from '@mui/icons-material';
+} from "@mui/icons-material";
+
 import { useNavigate } from "react-router-dom";
-import { motion } from 'framer-motion';
+import { motion } from "framer-motion";
+import axios from "axios";
 
-import axios from 'axios';
-
-import Navbar from '../components/Navbar';
+import Navbar from "../components/Navbar";
 
 function InterviewRoom() {
 
-const [questions, setQuestions] = useState([]);
-const [currentIndex, setCurrentIndex] = useState(0);
-const [answer, setAnswer] = useState("");
-const [feedback, setFeedback] = useState("");
-const [score, setScore] = useState(0);
-const navigate = useNavigate();
-const [technicalScore, setTechnicalScore] = useState(0);
-const [communicationScore, setCommunicationScore] = useState(0);
-const [confidenceScore, setConfidenceScore] = useState(0);
+  // ==========================================
+  // STATES
+  // ==========================================
 
-const [loading, setLoading] = useState(false);
-const [isListening, setIsListening] = useState(false);
+  const [questions, setQuestions] = useState([]);
 
-const [role, setRole] = useState("frontend");
-const [interviewStarted, setInterviewStarted] = useState(false);
+  const [currentIndex, setCurrentIndex] = useState(0);
 
-const recognitionRef = useRef(null);
-const INTERVIEW_TIME = 30 * 60;
+  const [answer, setAnswer] = useState("");
 
-const [timeLeft, setTimeLeft] =
-  useState(INTERVIEW_TIME);
+  const [feedback, setFeedback] = useState("");
 
-const timerRef = useRef(null);
+  const [score, setScore] = useState(0);
+
+  const [technicalScore, setTechnicalScore] = useState(0);
+
+  const [communicationScore, setCommunicationScore] = useState(0);
+
+  const [confidenceScore, setConfidenceScore] = useState(0);
+
+  const [loading, setLoading] = useState(false);
+
+  const [isStarting, setIsStarting] = useState(false);
+
+  const [isListening, setIsListening] = useState(false);
+
+  const [role, setRole] = useState("frontend");
+
+  const [interviewStarted, setInterviewStarted] = useState(false);
+
+  const navigate = useNavigate();
+
+  // ==========================================
+  // REFS
+  // ==========================================
+
+  const recognitionRef = useRef(null);
+
+  const timerRef = useRef(null);
+
+  const startRequestRef = useRef(false);
+
+  const submitRequestRef = useRef(false);
+
+  // ==========================================
+  // TIMER
+  // ==========================================
+
+  const INTERVIEW_TIME = 30 * 60;
+
+  const [timeLeft, setTimeLeft] = useState(INTERVIEW_TIME);
+
+  // ==========================================
+  // PROGRESS
+  // ==========================================
+
   const progress =
-  questions.length > 0
-    ? ((currentIndex + 1) / questions.length) * 100
-    : 0;
-  // ===============================
-  // GET QUESTION FROM BACKEND
-  // ===============================
+    questions.length === 7
+      ? ((currentIndex + 1) / 7) * 100
+      : 0;
 
-const fetchQuestion = async () => {
-  try {
+  // ==========================================
+  // ROLE SELECTION
+  // ==========================================
 
-    const res = await axios.get(
-      `http://127.0.0.1:8000/api/interview/start/?role=${role}`
-    );
+  const selectRole = (selectedRole) => {
 
-    console.log("START API");
-    console.log(res.data);
+    if (interviewStarted || isStarting) {
+      return;
+    }
 
-    setQuestions(res.data.questions || []);
+    setRole(selectedRole);
+
+    setQuestions([]);
+
     setCurrentIndex(0);
-    setInterviewStarted(true);
 
-  } catch (error) {
+    setAnswer("");
 
-    console.error(error);
-    alert("Failed to load questions");
-  }
-};
-  // ===============================
-  // LOAD QUESTION
-  // ===============================
+    setFeedback("");
 
-useEffect(() => {
-  fetchQuestion();
-}, [role]);
-useEffect(() => {
+    setScore(0);
 
-  if (!interviewStarted)
-    return;
+    setTechnicalScore(0);
 
-  timerRef.current =
-    setInterval(() => {
+    setCommunicationScore(0);
 
-      setTimeLeft(prev => {
+    setConfidenceScore(0);
 
-        if (prev <= 1) {
+    setTimeLeft(INTERVIEW_TIME);
+  };
 
-          clearInterval(
-            timerRef.current
-          );
+  // ==========================================
+  // START INTERVIEW
+  // ==========================================
 
-          alert(
-            "Interview Completed"
-          );
+  const fetchQuestion = async () => {
+
+    if (startRequestRef.current || isStarting) {
+      return;
+    }
+
+    try {
+
+      startRequestRef.current = true;
+
+      setIsStarting(true);
+
+      setInterviewStarted(false);
+
+      setQuestions([]);
+
+      setCurrentIndex(0);
+
+      setAnswer("");
+
+      setFeedback("");
+
+      setScore(0);
+
+      setTechnicalScore(0);
+
+      setCommunicationScore(0);
+
+      setConfidenceScore(0);
+
+      setTimeLeft(INTERVIEW_TIME);
+
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+      }
+
+      const response = await axios.get(
+        "http://127.0.0.1:8000/api/interview/start/",
+        {
+          params: {
+            role: role
+          }
+        }
+      );
+
+      console.log(
+        "INTERVIEW API RESPONSE:",
+        response.data
+      );
+
+      const receivedQuestions = response.data.questions;
+
+      // Validate backend response
+
+      if (!response.data.success) {
+
+        throw new Error(
+          response.data.message ||
+          "Question generation failed"
+        );
+
+      }
+
+      if (
+        !Array.isArray(receivedQuestions) ||
+        receivedQuestions.length !== 7
+      ) {
+
+        throw new Error(
+          "Backend must return exactly 7 questions"
+        );
+
+      }
+
+      const validQuestions = receivedQuestions.every(
+        question =>
+          typeof question === "string" &&
+          question.trim().length > 0
+      );
+
+      if (!validQuestions) {
+
+        throw new Error(
+          "Invalid questions received from backend"
+        );
+
+      }
+
+      // Set questions
+
+      setQuestions(receivedQuestions);
+
+      setCurrentIndex(0);
+
+      setInterviewStarted(true);
+
+      console.log("SELECTED ROLE:", role);
+
+      console.log(
+        "TOTAL QUESTIONS:",
+        receivedQuestions.length
+      );
+
+    } catch (error) {
+
+      console.error(
+        "QUESTION FETCH ERROR:",
+        error.response?.data || error.message
+      );
+
+      setQuestions([]);
+
+      setCurrentIndex(0);
+
+      setInterviewStarted(false);
+
+      alert(
+        error.response?.data?.message ||
+        error.message ||
+        "Failed to load interview questions"
+      );
+
+    } finally {
+
+      setIsStarting(false);
+
+      startRequestRef.current = false;
+
+    }
+
+  };
+
+  // ==========================================
+  // INTERVIEW TIMER
+  // ==========================================
+
+  useEffect(() => {
+
+    if (!interviewStarted) {
+      return;
+    }
+
+    timerRef.current = setInterval(() => {
+
+      setTimeLeft((previousTime) => {
+
+        if (previousTime <= 1) {
+
+          clearInterval(timerRef.current);
+
+          setInterviewStarted(false);
+
+          if (recognitionRef.current) {
+            recognitionRef.current.stop();
+          }
+
+          alert("Interview Time Completed");
 
           navigate("/dashboard");
 
           return 0;
+
         }
 
-        return prev - 1;
+        return previousTime - 1;
 
       });
 
     }, 1000);
 
-  return () =>
-    clearInterval(
-      timerRef.current
-    );
+    return () => {
 
-}, [
-  interviewStarted,
-  navigate
-]);
-const handleSubmit = async () => {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+      }
 
-  if (!answer.trim()) {
-    alert("Please enter your answer");
-    return;
-  }
+    };
 
-  try {
+  }, [interviewStarted, navigate]);
 
-    setLoading(true);
+  // ==========================================
+  // SUBMIT ANSWER
+  // ==========================================
 
-   const token = localStorage.getItem("access");
+  const handleSubmit = async () => {
 
-const response = await axios.post(
-  "http://127.0.0.1:8000/api/interview/submit-answer/",
-  {
-    role: role,
-    question: questions[currentIndex],
-    answer: answer
-  },
-  {
-    headers: {
-      Authorization: `Bearer ${token}`
+    if (!interviewStarted) {
+      alert("Please start the interview first");
+      return;
     }
-  }
-);
 
-    setFeedback(response.data.feedback || "");
-    setScore(response.data.score || 0);
+    if (questions.length !== 7) {
+      alert("Interview questions are not loaded correctly");
+      return;
+    }
 
-    setTechnicalScore(
-      response.data.technical_score || 0
-    );
+    if (!answer.trim()) {
+      alert("Please enter your answer");
+      return;
+    }
 
-    setCommunicationScore(
-      response.data.communication_score || 0
-    );
+    if (submitRequestRef.current || loading) {
+      return;
+    }
 
-    setConfidenceScore(
-      response.data.confidence_score || 0
-    );
+    try {
 
-    setAnswer("");
+      submitRequestRef.current = true;
 
-    if (currentIndex < questions.length - 1) {
+      setLoading(true);
 
-      setCurrentIndex(prev => prev + 1);
+      const token = localStorage.getItem("access");
 
-    } else {
+      if (!token) {
 
-      // alert(`${role.toUpperCase()} Interview Completed`);
+        alert("Authentication required. Please login again.");
+
+        navigate("/login");
+
+        return;
+
+      }
+
+      const response = await axios.post(
+
+        "http://127.0.0.1:8000/api/interview/submit-answer/",
+
+        {
+          role: role,
+          question: questions[currentIndex],
+          answer: answer.trim()
+        },
+
+        {
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        }
+
+      );
+
+      console.log(
+        "ANSWER EVALUATION:",
+        response.data
+      );
+
+      if (!response.data.success) {
+
+        throw new Error(
+          response.data.message ||
+          "Answer evaluation failed"
+        );
+
+      }
+
+      // Update feedback
+
+      setFeedback(
+        response.data.feedback || ""
+      );
+
+      setScore(
+        response.data.score || 0
+      );
+
+      setTechnicalScore(
+        response.data.technical_score || 0
+      );
+
+      setCommunicationScore(
+        response.data.communication_score || 0
+      );
+
+      setConfidenceScore(
+        response.data.confidence_score || 0
+      );
+
+      setAnswer("");
+
+      // Move to next question
+
+      if (currentIndex < 6) {
+
+        setCurrentIndex((previousIndex) => previousIndex + 1);
+
+      } else {
+
+        // Interview completed after question 7
+
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+        }
+
+        setInterviewStarted(false);
+
+        alert(
+          `${role.toUpperCase()} Interview Completed`
+        );
+
+        navigate("/dashboard");
+
+      }
+
+    } catch (error) {
+
+      console.error(
+        "SUBMIT ANSWER ERROR:",
+        error.response?.data || error.message
+      );
+
       alert(
- `${role.toUpperCase()}
- Interview Completed`
-);
+        error.response?.data?.message ||
+        error.message ||
+        "Submission Failed"
+      );
 
-navigate("/dashboard");
+    } finally {
+
+      setLoading(false);
+
+      submitRequestRef.current = false;
+
     }
 
-  } catch (error) {
+  };
 
-    console.error(error);
-    alert("Submission Failed");
-
-  } finally {
-
-    setLoading(false);
-  }
-};
-
-  // ===============================
+  // ==========================================
   // SPEECH RECOGNITION
-  // ===============================
+  // ==========================================
 
-const startSpeechRecognition = () => {
+  const startSpeechRecognition = () => {
 
-  const SpeechRecognition =
-    window.SpeechRecognition ||
-    window.webkitSpeechRecognition;
+    if (!interviewStarted) {
 
-  if (!SpeechRecognition) {
+      alert("Please start the interview first");
 
-    alert(
-      "Speech Recognition Not Supported In This Browser"
-    );
+      return;
 
-    return;
-  }
-
-  const recognition =
-    new SpeechRecognition();
-
-  recognitionRef.current =
-    recognition;
-
-  recognition.continuous = true;
-
-  recognition.interimResults = true;
-
-  recognition.lang = "en-US";
-
-  recognition.start();
-
-  setIsListening(true);
-
-  recognition.onresult = (event) => {
-
-    let transcript = "";
-
-    for (
-      let i = event.resultIndex;
-      i < event.results.length;
-      i++
-    ) {
-
-      transcript +=
-        event.results[i][0].transcript + " ";
     }
 
-    setAnswer(transcript);
+    const SpeechRecognition =
+      window.SpeechRecognition ||
+      window.webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+
+      alert(
+        "Speech Recognition Not Supported In This Browser"
+      );
+
+      return;
+
+    }
+
+    const recognition = new SpeechRecognition();
+
+    recognitionRef.current = recognition;
+
+    recognition.continuous = true;
+
+    recognition.interimResults = true;
+
+    recognition.lang = "en-US";
+
+    recognition.onresult = (event) => {
+
+      let transcript = "";
+
+      for (
+        let i = 0;
+        i < event.results.length;
+        i++
+      ) {
+
+        transcript +=
+          event.results[i][0].transcript + " ";
+
+      }
+
+      setAnswer(transcript.trim());
+
+    };
+
+    recognition.onerror = (event) => {
+
+      console.log(
+        "Speech Error:",
+        event.error
+      );
+
+      setIsListening(false);
+
+    };
+
+    recognition.onend = () => {
+
+      setIsListening(false);
+
+    };
+
+    try {
+
+      recognition.start();
+
+      setIsListening(true);
+
+    } catch (error) {
+
+      console.error(
+        "Speech recognition start error:",
+        error
+      );
+
+      setIsListening(false);
+
+    }
+
   };
 
-  recognition.onerror = (event) => {
+  // ==========================================
+  // STOP SPEECH RECOGNITION
+  // ==========================================
 
-    console.log(
-      "Speech Error:",
-      event.error
-    );
+  const stopSpeechRecognition = () => {
 
-    setIsListening(false);
+    if (recognitionRef.current) {
+
+      recognitionRef.current.stop();
+
+      setIsListening(false);
+
+    }
+
   };
 
-  recognition.onend = () => {
+  // ==========================================
+  // CLEANUP
+  // ==========================================
 
-    setIsListening(false);
-  };
-};
+  useEffect(() => {
 
-const stopSpeechRecognition = () => {
+    return () => {
 
-  if (
-    recognitionRef.current
-  ) {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+      }
 
-    recognitionRef.current.stop();
+      if (recognitionRef.current) {
 
-    setIsListening(false);
-  }
-};
+        try {
+          recognitionRef.current.stop();
+        } catch (error) {
+          console.log(error);
+        }
+
+      }
+
+    };
+
+  }, []);
+
+  // ==========================================
+  // RETURN UI
+  // ==========================================
 
   return (
+
     <>
+
       <Navbar />
 
       <Box
         sx={{
-          minHeight: '100vh',
-          backgroundColor: 'background.default',
-          position: 'relative',
-          overflow: 'hidden',
+          minHeight: "100vh",
+          backgroundColor: "background.default",
+          position: "relative",
+          overflow: "hidden",
           py: { xs: 3, sm: 5, md: 8 }
         }}
       >
-        {/* Glow Effects */}
+
+        {/* GLOW EFFECTS */}
 
         <Box
           sx={{
-            position: 'absolute',
+            position: "absolute",
             width: 350,
             height: 350,
-            background: 'rgba(59,130,246,0.25)',
-            filter: 'blur(120px)',
-            borderRadius: '50%',
+            background: "rgba(59,130,246,0.25)",
+            filter: "blur(120px)",
+            borderRadius: "50%",
             top: -100,
             right: -100
           }}
@@ -312,12 +630,12 @@ const stopSpeechRecognition = () => {
 
         <Box
           sx={{
-            position: 'absolute',
+            position: "absolute",
             width: 300,
             height: 300,
-            background: 'rgba(168,85,247,0.25)',
-            filter: 'blur(120px)',
-            borderRadius: '50%',
+            background: "rgba(168,85,247,0.25)",
+            filter: "blur(120px)",
+            borderRadius: "50%",
             bottom: -100,
             left: -100
           }}
@@ -338,21 +656,27 @@ const stopSpeechRecognition = () => {
               sx={{
                 p: { xs: 2, sm: 3, md: 4 },
                 mb: 4,
-                borderRadius: '28px',
-                backgroundColor: 'background.paper',
-                backdropFilter: 'blur(16px)',
-                border: '1px solid',
-                borderColor: 'divider',
-                color: 'text.primary'
+                borderRadius: "28px",
+                backgroundColor: "background.paper",
+                backdropFilter: "blur(16px)",
+                border: "1px solid",
+                borderColor: "divider",
+                color: "text.primary"
               }}
             >
 
               <Stack
-                direction={{ xs: 'column', md: 'row' }}
+                direction={{
+                  xs: "column",
+                  md: "row"
+                }}
                 spacing={3}
                 sx={{
                   justifyContent: "space-between",
-                  alignItems: { xs: "flex-start", md: "center" },
+                  alignItems: {
+                    xs: "flex-start",
+                    md: "center"
+                  }
                 }}
               >
 
@@ -363,9 +687,9 @@ const stopSpeechRecognition = () => {
                     label="AI Powered Mock Interview"
                     sx={{
                       mb: 2,
-                      color: 'white',
+                      color: "white",
                       background:
-                        'linear-gradient(90deg, #3b82f6, #8b5cf6)',
+                        "linear-gradient(90deg, #3b82f6, #8b5cf6)",
                       fontWeight: 600
                     }}
                   />
@@ -375,7 +699,11 @@ const stopSpeechRecognition = () => {
                     sx={{
                       fontWeight: 800,
                       mb: 1,
-                      fontSize: { xs: "1.8rem", sm: "2.25rem", md: "3rem" }
+                      fontSize: {
+                        xs: "1.8rem",
+                        sm: "2.25rem",
+                        md: "3rem"
+                      }
                     }}
                   >
                     Interview Room
@@ -383,127 +711,195 @@ const stopSpeechRecognition = () => {
 
                   <Typography
                     sx={{
-                      color: 'rgba(255,255,255,0.7)'
+                      color: "rgba(255,255,255,0.7)"
                     }}
                   >
                     Practice interviews with AI
                   </Typography>
 
                 </Box>
-<Box sx={{ mt: { xs: 2, md: 3 }, minWidth: 0 }}>
 
-  <Typography sx={{ mb: 2 }}>
-    Select Interview Role
-  </Typography>
+                {/* ROLE SELECTION */}
 
-  <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+                <Box
+                  sx={{
+                    mt: { xs: 2, md: 3 },
+                    minWidth: 0
+                  }}
+                >
 
-    <Button disabled={interviewStarted}
-  variant={role === "frontend" ? "contained" : "outlined"}
- onClick={() => {
+                  <Typography sx={{ mb: 2 }}>
+                    Select Interview Role
+                  </Typography>
 
-  setQuestions([]);
-  setCurrentIndex(0);
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    useFlexGap
+                    sx={{ flexWrap: "wrap" }}
+                  >
 
-  setTimeLeft(
-    INTERVIEW_TIME
-  );
+                    <Button
+                      disabled={interviewStarted || isStarting}
+                      variant={
+                        role === "frontend"
+                          ? "contained"
+                          : "outlined"
+                      }
+                      onClick={() => selectRole("frontend")}
+                    >
+                      Frontend
+                    </Button>
 
-  setRole("frontend");
+                    <Button
+                      disabled={interviewStarted || isStarting}
+                      variant={
+                        role === "backend"
+                          ? "contained"
+                          : "outlined"
+                      }
+                      onClick={() => selectRole("backend")}
+                    >
+                      Backend
+                    </Button>
 
-}}
->
+                    <Button
+                      disabled={interviewStarted || isStarting}
+                      variant={
+                        role === "fullstack"
+                          ? "contained"
+                          : "outlined"
+                      }
+                      onClick={() => selectRole("fullstack")}
+                    >
+                      Full Stack
+                    </Button>
 
-  Frontend
-</Button>
+                    <Button
+                      disabled={interviewStarted || isStarting}
+                      variant={
+                        role === "aiml"
+                          ? "contained"
+                          : "outlined"
+                      }
+                      onClick={() => selectRole("aiml")}
+                    >
+                      AI / ML
+                    </Button>
 
-<Button
-disabled={interviewStarted}
-  variant={role === "backend" ? "contained" : "outlined"}
-  onClick={() => {
-    setQuestions([]);
-    setCurrentIndex(0);
-    setTimeLeft(INTERVIEW_TIME);
-    setRole("backend");
-  }}
->
-  Backend
-</Button>
+                  </Stack>
 
-<Button
-disabled={interviewStarted}
-  variant={role === "fullstack" ? "contained" : "outlined"}
-  onClick={() => {
-    setQuestions([]);
-    setCurrentIndex(0);
-    setTimeLeft(INTERVIEW_TIME);
-    setRole("fullstack");
-  }}
->
-  Full Stack
-</Button>
+                  {/* START INTERVIEW BUTTON */}
 
-<Button
-disabled={interviewStarted}
-  variant={role === "aiml" ? "contained" : "outlined"}
-  onClick={() => {
-    setQuestions([]);
-    setCurrentIndex(0);
-    setTimeLeft(INTERVIEW_TIME);
-    setRole("aiml");
-  }}
->
-  AI / ML
-</Button>
-  </Stack>
+                  <Button
+                    fullWidth
+                    variant="contained"
+                    onClick={fetchQuestion}
+                    disabled={
+                      isStarting ||
+                      interviewStarted
+                    }
+                    sx={{
+                      mt: 2,
+                      py: 1.3,
+                      borderRadius: "12px",
+                      background:
+                        "linear-gradient(90deg,#3b82f6,#8b5cf6)"
+                    }}
+                  >
 
-</Box>
-                <Stack direction="row" spacing={{ xs: 1, sm: 2 }} useFlexGap sx={{ flexWrap: "wrap" }}>
+                    {isStarting ? (
+
+                      <>
+                        <CircularProgress
+                          size={18}
+                          color="inherit"
+                          sx={{ mr: 1 }}
+                        />
+
+                        Generating Questions...
+
+                      </>
+
+                    ) : (
+
+                      interviewStarted
+                        ? "Interview In Progress"
+                        : "Start Interview"
+
+                    )}
+
+                  </Button>
+
+                </Box>
+
+                {/* TIMER AND AI STATUS */}
+
+                <Stack
+                  direction="row"
+                  spacing={{ xs: 1, sm: 2 }}
+                  useFlexGap
+                  sx={{ flexWrap: "wrap" }}
+                >
 
                   <Paper
                     sx={{
                       px: { xs: 2, sm: 3 },
                       py: 2,
-                      borderRadius: '20px',
-                      backgroundColor: 'background.default',
-                      color: 'text.primary'
+                      borderRadius: "20px",
+                      backgroundColor: "background.default",
+                      color: "text.primary"
                     }}
                   >
-                    <Stack direction="row" spacing={1}>
+
+                    <Stack
+                      direction="row"
+                      spacing={1}
+                    >
+
                       <Timer />
-                     <Typography>
 
-  {String(
-    Math.floor(
-      timeLeft / 60
-    )
-  ).padStart(2,"0")}
+                      <Typography>
 
-  :
+                        {String(
+                          Math.floor(timeLeft / 60)
+                        ).padStart(2, "0")}
 
-  {String(
-    timeLeft % 60
-  ).padStart(2,"0")}
+                        :
 
-</Typography>
+                        {String(
+                          timeLeft % 60
+                        ).padStart(2, "0")}
+
+                      </Typography>
+
                     </Stack>
+
                   </Paper>
 
                   <Paper
                     sx={{
                       px: { xs: 2, sm: 3 },
                       py: 2,
-                      borderRadius: '20px',
-                      backgroundColor: 'background.default',
-                      color: 'text.primary'
+                      borderRadius: "20px",
+                      backgroundColor: "background.default",
+                      color: "text.primary"
                     }}
                   >
-                    <Stack direction="row" spacing={1}>
+
+                    <Stack
+                      direction="row"
+                      spacing={1}
+                    >
+
                       <Psychology />
+
                       <Typography>
                         AI Active
                       </Typography>
+
                     </Stack>
+
                   </Paper>
 
                 </Stack>
@@ -518,33 +914,45 @@ disabled={interviewStarted}
               elevation={0}
               sx={{
                 p: { xs: 2, sm: 3, md: 5 },
-                borderRadius: '32px',
-                backgroundColor: 'background.paper',
-                backdropFilter: 'blur(20px)',
-                border: '1px solid',
-                borderColor: 'divider',
-                color: 'text.primary'
+                borderRadius: "32px",
+                backgroundColor: "background.paper",
+                backdropFilter: "blur(20px)",
+                border: "1px solid",
+                borderColor: "divider",
+                color: "text.primary"
               }}
             >
 
               {/* AI INTERVIEWER */}
 
               <Stack
-                direction={{ xs: "column", sm: "row" }}
+                direction={{
+                  xs: "column",
+                  sm: "row"
+                }}
                 spacing={2}
                 sx={{
                   mb: 4,
                   minWidth: 0,
-                  alignItems: { xs: "flex-start", sm: "center" },
+                  alignItems: {
+                    xs: "flex-start",
+                    sm: "center"
+                  }
                 }}
               >
 
                 <Avatar
                   sx={{
-                    width: { xs: 52, sm: 65 },
-                    height: { xs: 52, sm: 65 },
+                    width: {
+                      xs: 52,
+                      sm: 65
+                    },
+                    height: {
+                      xs: 52,
+                      sm: 65
+                    },
                     background:
-                      'linear-gradient(135deg, #3b82f6, #8b5cf6)'
+                      "linear-gradient(135deg, #3b82f6, #8b5cf6)"
                   }}
                 >
                   <GraphicEq />
@@ -554,17 +962,13 @@ disabled={interviewStarted}
 
                   <Typography
                     variant="h5"
-                    sx={{
-                      fontWeight: 700
-                    }}
+                    sx={{ fontWeight: 700 }}
                   >
                     AI Interviewer
                   </Typography>
 
                   <Typography
-                    sx={{
-                      color: 'text.secondary'
-                    }}
+                    sx={{ color: "text.secondary" }}
                   >
                     Senior Recruiter
                   </Typography>
@@ -578,12 +982,21 @@ disabled={interviewStarted}
               <Box sx={{ mb: 4 }}>
 
                 <Stack
-                  direction={{ xs: "column", sm: "row" }}
-                  spacing={{ xs: 0.5, sm: 1 }}
+                  direction={{
+                    xs: "column",
+                    sm: "row"
+                  }}
+                  spacing={{
+                    xs: 0.5,
+                    sm: 1
+                  }}
                   sx={{
                     mb: 1,
                     justifyContent: "space-between",
-                    alignItems: { xs: "flex-start", sm: "center" },
+                    alignItems: {
+                      xs: "flex-start",
+                      sm: "center"
+                    }
                   }}
                 >
 
@@ -593,37 +1006,26 @@ disabled={interviewStarted}
 
                   <Typography
                     sx={{
-                      color: '#3b82f6',
+                      color: "#3b82f6",
                       fontWeight: 700
                     }}
-                  >{questions.length > 0
-  ? Math.round(
-      ((currentIndex + 1) /
-        questions.length) *
-        100
-    )
-  : 0}
-%
+                  >
+                    {Math.round(progress)}%
                   </Typography>
 
                 </Stack>
 
                 <LinearProgress
-                    variant="determinate"
-  value={
- questions.length > 0
-   ? ((currentIndex + 1) / questions.length) * 100
-   : 0
-}
-
+                  variant="determinate"
+                  value={progress}
                   sx={{
                     height: 10,
                     borderRadius: 10,
-                    backgroundColor: 'action.hover',
-                    '& .MuiLinearProgress-bar': {
+                    backgroundColor: "action.hover",
+                    "& .MuiLinearProgress-bar": {
                       borderRadius: 10,
                       background:
-                        'linear-gradient(90deg, #3b82f6, #8b5cf6)'
+                        "linear-gradient(90deg, #3b82f6, #8b5cf6)"
                     }
                   }}
                 />
@@ -634,25 +1036,47 @@ disabled={interviewStarted}
 
               <Paper
                 sx={{
-                  p: { xs: 2, sm: 3, md: 4 },
+                  p: {
+                    xs: 2,
+                    sm: 3,
+                    md: 4
+                  },
                   mb: 4,
-                  borderRadius: '24px',
-                  backgroundColor: 'action.hover',
-                  border: '1px solid',
-                  borderColor: 'divider',
-                  color: 'text.primary'
+                  borderRadius: "24px",
+                  backgroundColor: "action.hover",
+                  border: "1px solid",
+                  borderColor: "divider",
+                  color: "text.primary"
                 }}
               >
 
-               <Typography variant="h6">
-  Question {currentIndex + 1} of {questions.length}
-</Typography>
+                <Typography variant="h6">
 
-<Typography sx={{ mt: 1.5, overflowWrap: "anywhere", lineHeight: 1.7 }}>
-  {questions.length > 0
-    ? questions[currentIndex]
-    : "Loading..."}
-</Typography>
+                  Question{" "}
+
+                  {questions.length === 7
+                    ? currentIndex + 1
+                    : 0}
+
+                  {" "}of 7
+
+                </Typography>
+
+                <Typography
+                  sx={{
+                    mt: 1.5,
+                    overflowWrap: "anywhere",
+                    lineHeight: 1.7
+                  }}
+                >
+
+                  {questions.length === 7
+                    ? questions[currentIndex]
+                    : isStarting
+                      ? "Generating your interview questions..."
+                      : "Select a role and click Start Interview"}
+
+                </Typography>
 
               </Paper>
 
@@ -663,169 +1087,217 @@ disabled={interviewStarted}
                 multiline
                 rows={8}
                 value={answer}
-                onChange={(e) =>
-                  setAnswer(e.target.value)
+                onChange={(event) =>
+                  setAnswer(event.target.value)
                 }
                 placeholder="Type your answer here..."
                 variant="outlined"
+                disabled={!interviewStarted || loading}
                 sx={{
                   mb: 4,
-                  '& .MuiOutlinedInput-root': {
-                    borderRadius: '24px',
-                    backgroundColor: 'background.default',
-                    color: 'text.primary',
+                  "& .MuiOutlinedInput-root": {
+                    borderRadius: "24px",
+                    backgroundColor: "background.default",
+                    color: "text.primary",
 
-                    '& fieldset': {
-                      borderColor: 'divider'
+                    "& fieldset": {
+                      borderColor: "divider"
                     }
                   },
 
-                  '& textarea': {
-                    color: 'text.primary'
+                  "& textarea": {
+                    color: "text.primary"
                   }
                 }}
               />
 
               {/* BUTTONS */}
 
-             <Stack
-  direction={{ xs: "column", md: "row" }}
-  spacing={{ xs: 1.5, md: 2 }}
->
+              <Stack
+                direction={{
+                  xs: "column",
+                  md: "row"
+                }}
+                spacing={{
+                  xs: 1.5,
+                  md: 2
+                }}
+              >
 
-  <Button
-    variant="contained"
-    startIcon={<MicIcon />}
-    onClick={startSpeechRecognition}
-    disabled={isListening}
-    sx={{
-      flex: 1,
-      py: 1.8,
-      borderRadius: "18px"
-    }}
-  >
-    {isListening
-      ? "Listening..."
-      : "Start Speaking"}
-  </Button>
+                {/* SPEECH BUTTON */}
 
-  <Button
-    color="error"
-    variant="contained"
-    onClick={stopSpeechRecognition}
-    disabled={!isListening}
-    sx={{
-      flex: 1,
-      py: 1.8,
-      borderRadius: "18px"
-    }}
-  >
-    Stop Speaking
-  </Button>
-<Button
-  variant="contained"
-  endIcon={
-    loading
-      ? <CircularProgress size={20}/>
-      : <SendIcon />
-  }
-  onClick={handleSubmit}
-  disabled={loading}
-  sx={{
-    flex: 1,
-    py: 1.8,
-    borderRadius: "18px",
-    background:
-      "linear-gradient(90deg,#3b82f6,#8b5cf6)"
-  }}
->
-  {
-    loading
-      ? "Submitting..."
-      : "Submit Answer"
-  }
-</Button>
-</Stack>
+                <Button
+                  variant="contained"
+                  startIcon={<MicIcon />}
+                  onClick={startSpeechRecognition}
+                  disabled={
+                    !interviewStarted ||
+                    isListening ||
+                    loading
+                  }
+                  sx={{
+                    flex: 1,
+                    py: 1.8,
+                    borderRadius: "18px"
+                  }}
+                >
+                  {isListening
+                    ? "Listening..."
+                    : "Start Speaking"}
+                </Button>
+
+                {/* STOP SPEECH */}
+
+                <Button
+                  color="error"
+                  variant="contained"
+                  onClick={stopSpeechRecognition}
+                  disabled={!isListening}
+                  sx={{
+                    flex: 1,
+                    py: 1.8,
+                    borderRadius: "18px"
+                  }}
+                >
+                  Stop Speaking
+                </Button>
+
+                {/* SUBMIT ANSWER */}
+
+                <Button
+                  variant="contained"
+                  endIcon={
+                    loading
+                      ? <CircularProgress size={20} />
+                      : <SendIcon />
+                  }
+                  onClick={handleSubmit}
+                  disabled={
+                    loading ||
+                    !interviewStarted ||
+                    questions.length !== 7 ||
+                    !questions[currentIndex]
+                  }
+                  sx={{
+                    flex: 1,
+                    py: 1.8,
+                    borderRadius: "18px",
+                    background:
+                      "linear-gradient(90deg,#3b82f6,#8b5cf6)"
+                  }}
+                >
+
+                  {loading
+                    ? "Submitting..."
+                    : "Submit Answer"}
+
+                </Button>
+
+              </Stack>
+
               {/* FEEDBACK */}
 
-              {
-                feedback && (
-                  <Paper
+              {feedback && (
+
+                <Paper
+                  sx={{
+                    mt: 5,
+                    p: {
+                      xs: 2,
+                      sm: 3,
+                      md: 4
+                    },
+                    borderRadius: "24px",
+                    backgroundColor: "background.paper",
+                    color: "text.primary",
+                    border: "1px solid",
+                    borderColor: "divider"
+                  }}
+                >
+
+                  <Typography
+                    variant="h5"
                     sx={{
-                      mt: 5,
-                      p: { xs: 2, sm: 3, md: 4 },
-                      borderRadius: '24px',
-                      backgroundColor: 'background.paper',
-                      color: 'text.primary',
-                      border: '1px solid',
-                      borderColor: 'divider'
+                      mb: 2,
+                      fontWeight: 700
                     }}
                   >
+                    AI Feedback
+                  </Typography>
 
-                    <Typography
-                      variant="h5"
-                      sx={{
-                        mb: 2,
-                        fontWeight: 700
-                      }}
-                    >
-                      AI Feedback
+                  <Typography
+                    sx={{
+                      mb: 2,
+                      color: "text.secondary"
+                    }}
+                  >
+                    {feedback}
+                  </Typography>
+
+                  <Typography
+                    variant="h6"
+                    sx={{
+                      color: "#3b82f6",
+                      fontWeight: 700
+                    }}
+                  >
+                    Score: {score}%
+                  </Typography>
+
+                  {/* TECHNICAL SCORE */}
+
+                  <Box sx={{ mt: 3 }}>
+
+                    <Typography sx={{ mb: 1 }}>
+                      Technical Skills: {technicalScore}%
                     </Typography>
 
-                    <Typography
+                    <LinearProgress
+                      variant="determinate"
+                      value={technicalScore}
                       sx={{
-                        mb: 2,
-                        color: 'text.secondary'
+                        height: 8,
+                        borderRadius: 5,
+                        mb: 2
                       }}
-                    >
-                      {feedback}
+                    />
+
+                    {/* COMMUNICATION SCORE */}
+
+                    <Typography sx={{ mb: 1 }}>
+                      Communication: {communicationScore}%
                     </Typography>
 
-                    <Typography
-                      variant="h6"
+                    <LinearProgress
+                      variant="determinate"
+                      value={communicationScore}
                       sx={{
-                        color: '#3b82f6',
-                        fontWeight: 700
+                        height: 8,
+                        borderRadius: 5,
+                        mb: 2
                       }}
-                    >
-                      Score: {score}%
+                    />
+
+                    {/* CONFIDENCE SCORE */}
+
+                    <Typography sx={{ mb: 1 }}>
+                      Confidence: {confidenceScore}%
                     </Typography>
-                       <Box sx={{ mt: 3 }}>
 
-  <Typography sx={{ mb: 1 }}>
-    Technical Skills: {technicalScore}%
-  </Typography>
+                    <LinearProgress
+                      variant="determinate"
+                      value={confidenceScore}
+                      sx={{
+                        height: 8,
+                        borderRadius: 5
+                      }}
+                    />
 
-  <LinearProgress
-    variant="determinate"
-    value={technicalScore}
-    sx={{ height: 8, borderRadius: 5, mb: 2 }}
-  />
+                  </Box>
 
-  <Typography sx={{ mb: 1 }}>
-    Communication: {communicationScore}%
-  </Typography>
+                </Paper>
 
-  <LinearProgress
-    variant="determinate"
-    value={communicationScore}
-    sx={{ height: 8, borderRadius: 5, mb: 2 }}
-  />
-
-  <Typography sx={{ mb: 1 }}>
-    Confidence: {confidenceScore}%
-  </Typography>
-
-  <LinearProgress
-    variant="determinate"
-    value={confidenceScore}
-    sx={{ height: 8, borderRadius: 5 }}
-  />
-
-</Box>
-                  </Paper>
-                )
-              }
+              )}
 
             </Paper>
 
@@ -834,8 +1306,11 @@ disabled={interviewStarted}
         </Container>
 
       </Box>
+
     </>
+
   );
+
 }
 
 export default InterviewRoom;

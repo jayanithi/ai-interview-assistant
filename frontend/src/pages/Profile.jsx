@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+
+import React, { useState, useEffect, useRef } from "react";
 
 import {
   Box,
@@ -13,6 +14,7 @@ import {
   IconButton,
   Snackbar,
   Alert,
+  CircularProgress,
 } from "@mui/material";
 
 import {
@@ -25,52 +27,159 @@ import {
 } from "@mui/icons-material";
 
 import Navbar from "../components/Navbar";
-
 import axios from "axios";
 
+const API_URL = "http://127.0.0.1:8000/api/accounts/profile/";
+
+// Convert backend relative image path into a usable URL
+const getImageUrl = (avatar) => {
+  if (!avatar || typeof avatar !== "string") return "";
+
+  if (
+    avatar.startsWith("http://") ||
+    avatar.startsWith("https://") ||
+    avatar.startsWith("blob:") ||
+    avatar.startsWith("data:")
+  ) {
+    return avatar;
+  }
+
+  const mediaPath = avatar.startsWith("/")
+    ? avatar
+    : `/${avatar}`;
+
+  return `http://127.0.0.1:8000${mediaPath}`;
+};
+
+// Safely read saved user
+const getSavedUser = () => {
+  try {
+    return JSON.parse(localStorage.getItem("user") || "{}");
+  } catch {
+    return {};
+  }
+};
+
 const Profile = () => {
-  // =========================
-  // TOKEN
-  // =========================
   const token = localStorage.getItem("access");
 
-  // =========================
-  // USER DATA
-  // =========================
-  const savedUser = JSON.parse(
-    localStorage.getItem("user")
-  );
-
-  // =========================
-  // STATES
-  // =========================
-  const [name, setName] = useState(
-    savedUser?.name || ""
-  );
-
-  const [email, setEmail] = useState(
-    savedUser?.email || ""
-  );
-
-  const [preview, setPreview] = useState(
-    savedUser?.avatar || ""
-  );
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [preview, setPreview] = useState("");
+  const [selectedImage, setSelectedImage] = useState(null);
 
   const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState("");
 
-  const [loading, setLoading] =
-    useState(false);
+  const fileInputRef = useRef(null);
+  const previewRef = useRef(null);
+
+  // =========================
+  // LOAD PROFILE FROM BACKEND
+  // =========================
+  useEffect(() => {
+    let mounted = true;
+
+    const fetchProfile = async () => {
+      try {
+        if (!token) {
+          setErrorMessage("Please login again.");
+          return;
+        }
+
+        const response = await axios.get(API_URL, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+
+        if (!mounted) return;
+
+        const userData = response.data;
+
+        setName(userData.name || userData.username || "");
+        setEmail(userData.email || "");
+        setPreview(getImageUrl(userData.avatar));
+
+        // Keep local user details synchronized
+        const oldUser = getSavedUser();
+
+        localStorage.setItem(
+          "user",
+          JSON.stringify({
+            ...oldUser,
+            ...userData,
+            avatar: userData.avatar || "",
+          })
+        );
+      } catch (error) {
+        console.error("PROFILE FETCH ERROR:", error);
+
+        if (!mounted) return;
+
+        // Fallback to cached details if API fails
+        const savedUser = getSavedUser();
+
+        setName(savedUser.name || savedUser.username || "");
+        setEmail(savedUser.email || "");
+        setPreview(getImageUrl(savedUser.avatar));
+
+        setErrorMessage(
+          error.response?.data?.detail ||
+          "Unable to load profile. Please check your connection."
+        );
+      } finally {
+        if (mounted) {
+          setProfileLoading(false);
+        }
+      }
+    };
+
+    fetchProfile();
+
+    return () => {
+      mounted = false;
+
+      if (previewRef.current) {
+        URL.revokeObjectURL(previewRef.current);
+      }
+    };
+  }, [token]);
 
   // =========================
   // IMAGE CHANGE
   // =========================
   const handleImageChange = (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
 
     if (!file) return;
 
+    // Validate image type
+    if (!file.type.startsWith("image/")) {
+      alert("Please select a valid image.");
+      e.target.value = "";
+      return;
+    }
+
+    // Validate file size: 5 MB
+    if (file.size > 5 * 1024 * 1024) {
+      alert("Image size must be less than 5 MB.");
+      e.target.value = "";
+      return;
+    }
+
+    // Remove previous temporary preview URL
+    if (previewRef.current) {
+      URL.revokeObjectURL(previewRef.current);
+    }
+
     const imageUrl = URL.createObjectURL(file);
 
+    previewRef.current = imageUrl;
+
+    setSelectedImage(file);
     setPreview(imageUrl);
   };
 
@@ -81,40 +190,65 @@ const Profile = () => {
     try {
       setLoading(true);
 
-      const response = await axios.put(
-        "http://127.0.0.1:8000/api/accounts/profile/",
-        {
-          name: name,
-          email: email,
-          avatar: preview,
+      if (!token) {
+        alert("Session expired. Please login again.");
+        return;
+      }
+
+      const formData = new FormData();
+
+      formData.append("name", name);
+      formData.append("email", email);
+
+      // Send actual image file, not blob URL
+      if (selectedImage) {
+        formData.append("avatar", selectedImage);
+      }
+
+      const response = await axios.put(API_URL, formData, {
+        headers: {
+          Authorization: `Bearer ${token}`,
         },
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      );
+      });
 
-      console.log(response.data);
+      const updatedUser = response.data;
 
-      // SAVE UPDATED USER
-      localStorage.setItem(
-        "user",
-        JSON.stringify(response.data)
-      );
+      // Backend must return the saved avatar path/URL
+      const savedAvatar = updatedUser.avatar || "";
 
-      // UPDATE UI
-      setName(response.data.name);
-      setEmail(response.data.email);
-      setPreview(response.data.avatar);
+      const oldUser = getSavedUser();
+
+      const mergedUser = {
+        ...oldUser,
+        ...updatedUser,
+        name: updatedUser.name || name,
+        email: updatedUser.email || email,
+        avatar: savedAvatar,
+      };
+
+      // Synchronize local user data
+      localStorage.setItem("user", JSON.stringify(mergedUser));
+
+      setName(mergedUser.name);
+      setEmail(mergedUser.email);
+      setPreview(getImageUrl(savedAvatar));
+
+      setSelectedImage(null);
+
+      if (previewRef.current) {
+        URL.revokeObjectURL(previewRef.current);
+        previewRef.current = null;
+      }
 
       setOpen(true);
     } catch (error) {
-      console.log(error);
+      console.error("PROFILE UPDATE ERROR:", error);
 
       alert(
         error.response?.data?.detail ||
-          "Profile Update Failed"
+        error.response?.data?.message ||
+        JSON.stringify(error.response?.data || {}) ||
+        "Profile Update Failed"
       );
     } finally {
       setLoading(false);
@@ -191,7 +325,7 @@ const Profile = () => {
               />
 
               {/* PROFILE IMAGE */}
-              <Box sx={{ textAlign: "center" }}>
+              <Box sx={{ textAlign: "center", position: "relative" }}>
                 <Box
                   sx={{
                     position: "relative",
@@ -200,7 +334,7 @@ const Profile = () => {
                   }}
                 >
                   <Avatar
-                    src={preview}
+                    src={preview || undefined}
                     sx={{
                       width: { xs: 112, sm: 150 },
                       height: { xs: 112, sm: 150 },
@@ -213,12 +347,13 @@ const Profile = () => {
                       fontWeight: "bold",
                     }}
                   >
-                    {name?.charAt(0)}
+                    {name?.charAt(0)?.toUpperCase()}
                   </Avatar>
 
                   {/* CAMERA BUTTON */}
                   <IconButton
                     component="label"
+                    disabled={profileLoading || loading}
                     sx={{
                       position: "absolute",
                       bottom: 5,
@@ -233,25 +368,34 @@ const Profile = () => {
                     <CameraAlt color="primary" />
 
                     <input
+                      ref={fileInputRef}
                       hidden
                       type="file"
-                      accept="image/*"
+                      accept="image/png,image/jpeg,image/webp"
                       onChange={handleImageChange}
                     />
                   </IconButton>
                 </Box>
 
-                {/* NAME */}
+                {profileLoading && (
+                  <CircularProgress size={20} sx={{ mt: 2 }} />
+                )}
+
                 <Typography
                   variant="h4"
                   fontWeight="bold"
                   mt={3}
-                  sx={{ overflowWrap: "anywhere", fontSize: { xs: "1.5rem", sm: "2.125rem" } }}
+                  sx={{
+                    overflowWrap: "anywhere",
+                    fontSize: {
+                      xs: "1.5rem",
+                      sm: "2.125rem",
+                    },
+                  }}
                 >
                   {name}
                 </Typography>
 
-                {/* EMAIL */}
                 <Typography
                   sx={{
                     opacity: 0.85,
@@ -303,10 +447,7 @@ const Profile = () => {
                     backdropFilter: "blur(10px)",
                   }}
                 >
-                  <Typography
-                    fontWeight="bold"
-                    mb={2}
-                  >
+                  <Typography fontWeight="bold" mb={2}>
                     AI Interview Stats
                   </Typography>
 
@@ -316,10 +457,7 @@ const Profile = () => {
                         Interviews Completed
                       </Typography>
 
-                      <Typography
-                        variant="h5"
-                        fontWeight="bold"
-                      >
+                      <Typography variant="h5" fontWeight="bold">
                         24
                       </Typography>
                     </Box>
@@ -338,10 +476,7 @@ const Profile = () => {
                         Resume Score
                       </Typography>
 
-                      <Typography
-                        variant="h5"
-                        fontWeight="bold"
-                      >
+                      <Typography variant="h5" fontWeight="bold">
                         92%
                       </Typography>
                     </Box>
@@ -360,10 +495,7 @@ const Profile = () => {
                         AI Accuracy
                       </Typography>
 
-                      <Typography
-                        variant="h5"
-                        fontWeight="bold"
-                      >
+                      <Typography variant="h5" fontWeight="bold">
                         95%
                       </Typography>
                     </Box>
@@ -386,7 +518,11 @@ const Profile = () => {
                   fontWeight="bold"
                   sx={{
                     color: "text.primary",
-                    fontSize: { xs: "1.75rem", sm: "2.25rem", md: "3rem" },
+                    fontSize: {
+                      xs: "1.75rem",
+                      sm: "2.25rem",
+                      md: "3rem",
+                    },
                   }}
                 >
                   Profile Settings
@@ -417,20 +553,18 @@ const Profile = () => {
                   <TextField
                     fullWidth
                     value={name}
-                    onChange={(e) =>
-                      setName(e.target.value)
-                    }
+                    onChange={(e) => setName(e.target.value)}
                     placeholder="Enter your full name"
                     slotProps={{
                       input: {
-                      startAdornment: (
-                        <Person
-                          sx={{
-                            mr: 1,
-                            color: "text.secondary",
-                          }}
-                        />
-                      ),
+                        startAdornment: (
+                          <Person
+                            sx={{
+                              mr: 1,
+                              color: "text.secondary",
+                            }}
+                          />
+                        ),
                       },
                     }}
                     sx={{
@@ -439,7 +573,6 @@ const Profile = () => {
                         backgroundColor: "background.default",
                         color: "text.primary",
                       },
-
                       "& fieldset": {
                         borderColor: "divider",
                       },
@@ -460,20 +593,18 @@ const Profile = () => {
                   <TextField
                     fullWidth
                     value={email}
-                    onChange={(e) =>
-                      setEmail(e.target.value)
-                    }
+                    onChange={(e) => setEmail(e.target.value)}
                     placeholder="Enter your email"
                     slotProps={{
                       input: {
-                      startAdornment: (
-                        <Email
-                          sx={{
-                            mr: 1,
-                            color: "text.secondary",
-                          }}
-                        />
-                      ),
+                        startAdornment: (
+                          <Email
+                            sx={{
+                              mr: 1,
+                              color: "text.secondary",
+                            }}
+                          />
+                        ),
                       },
                     }}
                     sx={{
@@ -482,7 +613,6 @@ const Profile = () => {
                         backgroundColor: "background.default",
                         color: "text.primary",
                       },
-
                       "& fieldset": {
                         borderColor: "divider",
                       },
@@ -527,11 +657,7 @@ const Profile = () => {
                       </Typography>
                     </Box>
 
-                    <Divider
-                      sx={{
-                        borderColor: "divider",
-                      }}
-                    />
+                    <Divider sx={{ borderColor: "divider" }} />
 
                     <Box>
                       <Typography
@@ -557,7 +683,7 @@ const Profile = () => {
                   size="large"
                   startIcon={<Edit />}
                   onClick={handleSave}
-                  disabled={loading}
+                  disabled={loading || profileLoading}
                   sx={{
                     py: 1.8,
                     borderRadius: "18px",
@@ -574,9 +700,7 @@ const Profile = () => {
                     },
                   }}
                 >
-                  {loading
-                    ? "Saving..."
-                    : "Save Profile Changes"}
+                  {loading ? "Saving..." : "Save Profile Changes"}
                 </Button>
               </Stack>
             </Box>
@@ -592,13 +716,34 @@ const Profile = () => {
             vertical: "top",
             horizontal: "right",
           }}
-          sx={{ width: { xs: "calc(100% - 32px)", sm: "auto" } }}
+          sx={{
+            width: {
+              xs: "calc(100% - 32px)",
+              sm: "auto",
+            },
+          }}
+        >
+          <Alert severity="success" variant="filled">
+            Profile Updated Successfully
+          </Alert>
+        </Snackbar>
+
+        {/* ERROR MESSAGE */}
+        <Snackbar
+          open={Boolean(errorMessage)}
+          autoHideDuration={4000}
+          onClose={() => setErrorMessage("")}
+          anchorOrigin={{
+            vertical: "top",
+            horizontal: "right",
+          }}
         >
           <Alert
-            severity="success"
+            severity="error"
             variant="filled"
+            onClose={() => setErrorMessage("")}
           >
-            Profile Updated Successfully
+            {errorMessage}
           </Alert>
         </Snackbar>
       </Box>
